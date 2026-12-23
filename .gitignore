@@ -1,0 +1,12 @@
+# Environment variables (DO NOT commit real secrets)
+.env
+
+# Uploaded book cover images
+assets/images/uploads/*
+!assets/images/uploads/.gitkeep
+
+# OS / IDE metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
