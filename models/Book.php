@@ -503,16 +503,24 @@ class Book {
         )->fetchAll();
     }
 
-    public function getBooksForAI(int $limit = 30): array {
+    public function getBooksForAI(int $limit = 200): array {
         $stmt = $this->pdo->prepare(
-            "SELECT b.book_id, b.title, b.author, b.price, b.stock_qty, b.description, c.category_name
+            "SELECT b.book_id, b.title, b.author, b.publisher, b.price, b.stock_qty, b.description, c.category_name,
+                    COALESCE((SELECT AVG(r.rating) FROM reviews r WHERE r.book_id = b.book_id), 0) AS avg_rating,
+                    (SELECT COUNT(*) FROM reviews r WHERE r.book_id = b.book_id) AS review_count,
+                    COALESCE((
+                        SELECT SUM(od.quantity)
+                        FROM order_details od
+                        JOIN orders o ON od.order_id = o.order_id
+                        WHERE od.book_id = b.book_id AND o.status != 'Cancelled'
+                    ), 0) AS total_sold
              FROM books b
              LEFT JOIN categories c ON b.category_id = c.category_id
              WHERE b.status = 'active'
              ORDER BY b.book_id DESC
              LIMIT :lim"
         );
-        $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
+        $stmt->bindValue(':lim', max(1, $limit), PDO::PARAM_INT);
         $stmt->execute();
         return $stmt->fetchAll();
     }

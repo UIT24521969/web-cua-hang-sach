@@ -109,7 +109,7 @@ class AdminController {
         fprintf($out, chr(0xEF) . chr(0xBB) . chr(0xBF)); // UTF-8 BOM cho Excel
 
         if ($type === 'orders') {
-            fputcsv($out, ['Mã Đơn', 'Khách Hàng', 'Email', 'Người Nhận', 'SĐT', 'Địa Chỉ', 'Phương Thức', 'Mã GD', 'Tổng Tiền (VNĐ)', 'Trạng Thái', 'Ngày Đặt']);
+            fputcsv($out, ['Mã Đơn', 'Khách Hàng', 'Email', 'Người Nhận', 'SĐT', 'Địa Chỉ', 'Phương Thức', 'Mã GD', 'Gói Vận Chuyển', 'Phí Ship (VNĐ)', 'Tổng Tiền (VNĐ)', 'Trạng Thái', 'Ngày Đặt']);
             foreach ($this->orderModel->getOrdersForExport($fromDate ?: null, $toDate ?: null) as $r) {
                 fputcsv($out, [
                     csv_safe('DH' . $r['order_id']),
@@ -118,8 +118,10 @@ class AdminController {
                     csv_safe($r['receiver_name'] ?? ''),
                     csv_safe($r['receiver_phone'] ?? ''),
                     csv_safe($r['shipping_address'] ?? ''),
-                    csv_safe($r['payment_method'] ?? 'COD'),
+                    csv_safe(payment_method_label($r['payment_method'] ?? 'COD')),
                     csv_safe($r['transaction_code'] ?? ''),
+                    csv_safe(shipping_method_label($r['shipping_method'] ?? 'standard')),
+                    (float)($r['shipping_fee'] ?? 0),
                     $r['total_amount'],
                     csv_safe(status_label($r['status'])),
                     $r['order_date'],

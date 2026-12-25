@@ -1,4 +1,10 @@
-<?php $cart = $cart ?? []; ?>
+<?php
+$cart = $cart ?? [];
+$selectedIds = isset($selectedIds) && is_array($selectedIds)
+    ? array_map('intval', $selectedIds)
+    : array_map('intval', array_keys($cart));
+$allChecked = !empty($cart) && count($selectedIds) === count($cart);
+?>
 
 <div class="page-head">
     <h2 class="page-title">🛒 Giỏ Hàng Của Bạn</h2>
@@ -24,11 +30,18 @@
 <?php else: ?>
     <form action="index.php?action=update-cart" method="POST" id="cartUpdateForm">
         <?= csrf_field() ?>
+        <input type="hidden" name="has_selection_form" value="1">
         <div class="card" style="margin-bottom: 20px;">
             <div class="table-wrap">
                 <table class="data-table">
                     <thead>
                         <tr>
+                            <th class="text-center" style="width: 44px;">
+                                <input type="checkbox" id="cartSelectAll" class="item-check"
+                                       title="Chọn tất cả" aria-label="Chọn tất cả sách"
+                                       <?= $allChecked ? 'checked' : '' ?>
+                                       onchange="toggleAllCartItems(this)">
+                            </th>
                             <th>Sách</th>
                             <th class="text-right">Đơn giá</th>
                             <th class="text-center">Số lượng</th>
@@ -37,19 +50,34 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <?php $total = 0; ?>
+                        <?php $selectedTotal = 0; $selectedCount = 0; ?>
                         <?php foreach ($cart as $id => $item):
+                            $id = (int)$id;
                             $sub = (float)$item['price'] * (int)$item['quantity'];
-                            $total += $sub;
+                            $isChecked = in_array($id, $selectedIds, true);
+                            if ($isChecked) {
+                                $selectedTotal += $sub;
+                                $selectedCount++;
+                            }
                             $maxStock = (int)($item['stock'] ?? 99);
                         ?>
-                            <tr>
+                            <tr class="cart-row<?= $isChecked ? '' : ' is-unselected' ?>" data-cart-row="<?= $id ?>">
+                                <td class="text-center">
+                                    <input type="checkbox" name="selected_ids[]" value="<?= $id ?>"
+                                           class="item-check cart-item-check"
+                                           data-id="<?= $id ?>"
+                                           data-price="<?= (float)$item['price'] ?>"
+                                           data-max="<?= $maxStock ?>"
+                                           aria-label="Chọn <?= e($item['title']) ?>"
+                                           <?= $isChecked ? 'checked' : '' ?>
+                                           onchange="updateCartSelectionSummary()">
+                                </td>
                                 <td>
                                     <div style="display: flex; align-items: center; gap: 12px;">
                                         <img src="<?= e(book_cover_url($item['cover_image'] ?? '')) ?>" alt="<?= e($item['title']) ?>"
                                              style="width: 48px; height: 64px; object-fit: cover; border-radius: 5px;">
                                         <div>
-                                            <a href="index.php?action=detail&id=<?= (int)$id ?>" style="font-weight: 700; color: #0f172a; text-decoration: none;">
+                                            <a href="index.php?action=detail&id=<?= $id ?>" style="font-weight: 700; color: #0f172a; text-decoration: none;">
                                                 <?= e($item['title']) ?>
                                             </a>
                                             <div class="text-muted" style="font-size: 12.5px;">
@@ -62,15 +90,15 @@
                                 <td class="text-right"><?= format_vnd($item['price']) ?></td>
                                 <td class="text-center">
                                     <div class="qty-control">
-                                        <button type="button" class="qty-btn" onclick="changeQty(<?= (int)$id ?>, -1, <?= $maxStock ?>)">-</button>
-                                        <input type="number" id="qty_<?= (int)$id ?>" name="quantities[<?= (int)$id ?>]"
-                                               value="<?= (int)$item['quantity'] ?>" min="1" max="<?= $maxStock ?>" class="qty-input">
-                                        <button type="button" class="qty-btn" onclick="changeQty(<?= (int)$id ?>, 1, <?= $maxStock ?>)">+</button>
+                                        <button type="button" class="qty-btn" onclick="changeQty(<?= $id ?>, -1, <?= $maxStock ?>)">-</button>
+                                        <input type="number" id="qty_<?= $id ?>" name="quantities[<?= $id ?>]"
+                                               value="<?= (int)$item['quantity'] ?>" min="1" max="<?= $maxStock ?>" class="qty-input cart-qty-input">
+                                        <button type="button" class="qty-btn" onclick="changeQty(<?= $id ?>, 1, <?= $maxStock ?>)">+</button>
                                     </div>
                                 </td>
-                                <td class="text-right" style="font-weight: 700; color: #0f172a;"><?= format_vnd($sub) ?></td>
+                                <td class="text-right" id="cartSub_<?= $id ?>" style="font-weight: 700; color: #0f172a;"><?= format_vnd($sub) ?></td>
                                 <td class="text-center">
-                                    <button type="submit" form="removeItem_<?= (int)$id ?>" class="btn btn-danger btn-sm">✕</button>
+                                    <button type="submit" form="removeItem_<?= $id ?>" class="btn btn-danger btn-sm">✕</button>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -87,10 +115,19 @@
                 </div>
                 <div style="display: flex; align-items: center; gap: 18px; flex-wrap: wrap;">
                     <div class="text-right">
-                        <div class="text-muted" style="font-size: 12px;">Tổng thanh toán:</div>
-                        <div style="font-size: 22px; font-weight: 800; color: #dc2626;"><?= format_vnd($total) ?></div>
+                        <div class="text-muted" style="font-size: 12px;">
+                            Tổng thanh toán (<span id="cartSelectedCount"><?= $selectedCount ?></span>/<?= count($cart) ?> sản phẩm đã chọn):
+                        </div>
+                        <div id="cartSelectedTotal" style="font-size: 22px; font-weight: 800; color: #dc2626;"><?= format_vnd($selectedTotal) ?></div>
+                        <div id="cartUnselectedNote" class="text-muted" style="font-size: 11.5px; <?= $selectedCount < count($cart) && $selectedCount > 0 ? '' : 'display:none;' ?>">
+                            <?= count($cart) - $selectedCount ?> sách không chọn sẽ giữ lại trong giỏ.
+                        </div>
                     </div>
-                    <a href="index.php?action=payment" class="btn btn-success btn-lg">Tiến hành thanh toán →</a>
+                    <button type="submit" name="from_cart" value="1" formaction="index.php?action=payment"
+                            id="cartCheckoutBtn" class="btn btn-success btn-lg"
+                            <?= $selectedCount === 0 ? 'disabled' : '' ?>>
+                        Tiến hành thanh toán →
+                    </button>
                 </div>
             </div>
         </div>
