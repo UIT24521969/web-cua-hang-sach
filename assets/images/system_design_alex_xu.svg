@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420">
+  <defs>
+    <linearGradient id="g97" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#0e7490"/>
+    </linearGradient>
+    <linearGradient id="sp97" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="300" height="420" rx="8" fill="url(#g97)"/>
+  <rect width="18" height="420" rx="6" fill="url(#sp97)"/>
+  <rect x="26" y="18" width="256" height="384" rx="5" fill="none" stroke="#67e8f9" stroke-opacity="0.42" stroke-width="1.3"/>
+  <g stroke='#67e8f9' stroke-opacity='0.26' fill='none' stroke-width='1.8'><path d='M210 74 L256 74 L256 120'/><circle cx='210' cy='74' r='4' fill='#67e8f9' fill-opacity='0.45'/><circle cx='256' cy='120' r='4' fill='#67e8f9' fill-opacity='0.45'/><path d='M48 312 L84 312 L100 296'/><circle cx='100' cy='296' r='3.5' fill='#67e8f9' fill-opacity='0.45'/></g><text x='246' y='298' text-anchor='end' fill='#67e8f9' fill-opacity='0.22' font-family='monospace' font-size='34' font-weight='700'>&lt;/&gt;</text>
+  <rect x="52" y="34" width="204" height="24" rx="12" fill="#67e8f9" fill-opacity="0.16" stroke="#67e8f9" stroke-opacity="0.55" stroke-width="0.9"/>
+  <text x="154" y="50" text-anchor="middle" fill="#67e8f9" font-family="'Segoe UI', Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.8">CÔNG NGHỆ THÔNG TIN</text>
+  <text x='158' y='124' text-anchor='middle' fill='#ecfeff' font-family="'Segoe UI', Arial, sans-serif" font-size='24' font-weight='700'>Thiết Kế Hệ</text>
+<text x='158' y='157' text-anchor='middle' fill='#ecfeff' font-family="'Segoe UI', Arial, sans-serif" font-size='24' font-weight='700'>Thống Quy Mô</text>
+<text x='158' y='190' text-anchor='middle' fill='#ecfeff' font-family="'Segoe UI', Arial, sans-serif" font-size='24' font-weight='700'>Lớn</text>
+
+  <line x1="112" y1="238" x2="204" y2="238" stroke="#67e8f9" stroke-opacity="0.7" stroke-width="1.8"/>
+  <text x="158" y="344" text-anchor="middle" fill="#ecfeff" font-family="'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="600">Alex Xu</text>
+  <text x="158" y="366" text-anchor="middle" fill="#67e8f9" fill-opacity="0.85" font-family="'Segoe UI', Arial, sans-serif" font-size="10.5" font-weight="500">NXB Thế Giới</text>
+  <text x="158" y="388" text-anchor="middle" fill="#ecfeff" fill-opacity="0.55" font-family="'Segoe UI', Arial, sans-serif" font-size="9.5" letter-spacing="1.2">SMART BOOKSTORE</text>
+</svg>

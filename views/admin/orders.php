@@ -55,7 +55,7 @@ $statuses        = Order::ALLOWED_STATUSES;
                             <td>
                                 <strong>#DH<?= $oid ?></strong>
                                 <div style="margin-top: 4px;"><span class="badge <?= e(status_badge_class($ord['status'])) ?>"><?= e(status_label($ord['status'])) ?></span></div>
-                                <div class="text-muted" style="font-size: 11.5px; margin-top: 4px;"><?= e($ord['payment_method'] ?? 'COD') ?></div>
+                                <div class="text-muted" style="font-size: 11.5px; margin-top: 4px;"><?= e(payment_method_label($ord['payment_method'] ?? 'COD')) ?></div>
                             </td>
                             <td style="font-size: 12.5px;">
                                 <strong><?= e($ord['receiver_name'] ?: ($ord['full_name'] ?? 'User #' . $ord['user_id'])) ?></strong>

@@ -69,6 +69,465 @@ function changeQty(id, delta, max) {
     if (val < 1) val = 1;
     if (max && val > max) val = max;
     input.value = val;
+    if (document.querySelector('.cart-item-check')) {
+        updateCartSelectionSummary();
+    }
+}
+
+function toggleAllCartItems(master) {
+    var checks = document.querySelectorAll('.cart-item-check');
+    checks.forEach(function (cb) { cb.checked = master.checked; });
+    updateCartSelectionSummary();
+}
+
+function updateCartSelectionSummary() {
+    var checks = document.querySelectorAll('.cart-item-check');
+    if (!checks.length) return;
+
+    var selectedCount = 0;
+    var selectedTotal = 0;
+    checks.forEach(function (cb) {
+        var id = cb.getAttribute('data-id');
+        var price = parseFloat(cb.getAttribute('data-price')) || 0;
+        var max = parseInt(cb.getAttribute('data-max'), 10) || 0;
+        var qtyInput = document.getElementById('qty_' + id);
+        var qty = qtyInput ? (parseInt(qtyInput.value, 10) || 1) : 1;
+        if (qty < 1) qty = 1;
+        if (max > 0 && qty > max) qty = max;
+        var sub = price * qty;
+
+        var subEl = document.getElementById('cartSub_' + id);
+        if (subEl) subEl.textContent = sub.toLocaleString('vi-VN') + ' đ';
+
+        var row = document.querySelector('[data-cart-row="' + id + '"]');
+        if (row) row.classList.toggle('is-unselected', !cb.checked);
+
+        if (cb.checked) {
+            selectedCount++;
+            selectedTotal += sub;
+        }
+    });
+
+    var totalItems = checks.length;
+    var master = document.getElementById('cartSelectAll');
+    if (master) {
+        master.checked = selectedCount === totalItems;
+        master.indeterminate = selectedCount > 0 && selectedCount < totalItems;
+    }
+
+    var countEl = document.getElementById('cartSelectedCount');
+    if (countEl) countEl.textContent = selectedCount;
+
+    var totalEl = document.getElementById('cartSelectedTotal');
+    if (totalEl) totalEl.textContent = selectedTotal.toLocaleString('vi-VN') + ' đ';
+
+    var noteEl = document.getElementById('cartUnselectedNote');
+    if (noteEl) {
+        var remain = totalItems - selectedCount;
+        if (selectedCount > 0 && remain > 0) {
+            noteEl.style.display = 'block';
+            noteEl.textContent = remain + ' sách không chọn sẽ giữ lại trong giỏ.';
+        } else {
+            noteEl.style.display = 'none';
+        }
+    }
+
+    var btn = document.getElementById('cartCheckoutBtn');
+    if (btn) btn.disabled = selectedCount === 0;
+}
+
+function toggleAllCheckoutItems(master) {
+    var checks = document.querySelectorAll('.checkout-item-check');
+    checks.forEach(function (cb) { cb.checked = master.checked; });
+    updateCheckoutSelection();
+}
+
+function updateCheckoutSelection() {
+    var checks = document.querySelectorAll('.checkout-item-check');
+    if (!checks.length) return;
+
+    var selectedCount = 0;
+    var selectedQty = 0;
+    var subtotal = 0;
+    checks.forEach(function (cb) {
+        var row = cb.closest('.checkout-item');
+        if (row) row.classList.toggle('is-unselected', !cb.checked);
+        if (cb.checked) {
+            selectedCount++;
+            selectedQty += parseInt(cb.getAttribute('data-qty'), 10) || 0;
+            subtotal += parseFloat(cb.getAttribute('data-sub')) || 0;
+        }
+    });
+
+    var totalItems = checks.length;
+    var master = document.getElementById('checkoutSelectAll');
+    if (master) {
+        master.checked = selectedCount === totalItems;
+        master.indeterminate = selectedCount > 0 && selectedCount < totalItems;
+    }
+
+    var countEl = document.getElementById('checkoutSelectedCount');
+    if (countEl) countEl.textContent = selectedCount;
+    var qtyEl = document.getElementById('checkoutQtyTotal');
+    if (qtyEl) qtyEl.textContent = selectedQty;
+
+    var noteEl = document.getElementById('checkoutUnselectedNote');
+    var noteNumEl = document.getElementById('checkoutUnselectedNum');
+    if (noteEl) {
+        var remain = totalItems - selectedCount;
+        if (selectedCount > 0 && remain > 0) {
+            noteEl.style.display = 'block';
+            if (noteNumEl) noteNumEl.textContent = remain;
+        } else {
+            noteEl.style.display = 'none';
+        }
+    }
+
+    var warnEl = document.getElementById('checkoutEmptyWarn');
+    if (warnEl) warnEl.style.display = selectedCount === 0 ? 'block' : 'none';
+
+    var btn = document.getElementById('btnConfirmPayment');
+    if (btn) btn.disabled = selectedCount === 0;
+
+    var subEl = document.getElementById('checkoutSubtotal');
+    if (subEl) {
+        subEl.setAttribute('data-val', subtotal);
+        subEl.setAttribute('data-qty', selectedQty);
+        subEl.textContent = subtotal.toLocaleString('vi-VN') + ' đ';
+    }
+
+    updateCheckoutCouponPreview();
+}
+
+function getCheckoutPayableAmount() {
+    var totalEl = document.getElementById('checkoutTotal');
+    if (totalEl && totalEl.hasAttribute('data-payable')) {
+        return parseFloat(totalEl.getAttribute('data-payable')) || 0;
+    }
+    var subEl = document.getElementById('checkoutSubtotal');
+    return subEl ? (parseFloat(subEl.getAttribute('data-val')) || 0) : 0;
+}
+
+function hashQrSeed(str) {
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+}
+
+function makeSeededRng(seed) {
+    var a = seed >>> 0;
+    return function () {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        var t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+function renderSimulatedWalletQr(method, amount, ref) {
+    var container = document.getElementById('walletQrSvg');
+    if (!container) return;
+
+    var styles = {
+        MOMO: { color: '#A50064', accent: '#D82D8B', badge: 'MoMo', head: 'MoMo QR', caption: 'Quét bằng App MoMo' },
+        VNPAY: { color: '#005BAA', accent: '#ED1C24', badge: 'VNPAY', head: 'VNPAY-QR', caption: 'Quét bằng VNPAY / App NH' },
+        ZALOPAY: { color: '#0068FF', accent: '#00BFA5', badge: 'ZaloPay', head: 'ZaloPay QR', caption: 'Quét bằng ZaloPay / Zalo' }
+    };
+    var st = styles[method];
+    if (!st) return;
+
+    var wrap = document.getElementById('walletQrWrap');
+    var headEl = document.getElementById('walletQrHead');
+    var capEl = document.getElementById('walletQrCaption');
+    if (wrap) wrap.setAttribute('data-wallet', method);
+    if (headEl) headEl.textContent = st.head;
+    if (capEl) capEl.textContent = st.caption;
+
+    var size = 25;
+    var pad = 1;
+    var grid = [];
+    for (var r = 0; r < size; r++) {
+        grid[r] = [];
+        for (var c = 0; c < size; c++) grid[r][c] = 0;
+    }
+    var reserved = [];
+    for (var r2 = 0; r2 < size; r2++) {
+        reserved[r2] = [];
+        for (var c2 = 0; c2 < size; c2++) reserved[r2][c2] = false;
+    }
+
+    function setFinder(row, col) {
+        for (var dr = -1; dr <= 7; dr++) {
+            for (var dc = -1; dc <= 7; dc++) {
+                var rr = row + dr, cc = col + dc;
+                if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+                reserved[rr][cc] = true;
+                var inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+                var isBorder = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+                var isInner = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+                grid[rr][cc] = (inOuter && (isBorder || isInner)) ? 1 : 0;
+            }
+        }
+    }
+
+    setFinder(0, 0);
+    setFinder(0, size - 7);
+    setFinder(size - 7, 0);
+
+    // Alignment pattern (bottom-right)
+    var ar = size - 9, ac = size - 9;
+    for (var adr = 0; adr < 5; adr++) {
+        for (var adc = 0; adc < 5; adc++) {
+            var rr2 = ar + adr, cc2 = ac + adc;
+            reserved[rr2][cc2] = true;
+            var outer = (adr === 0 || adr === 4 || adc === 0 || adc === 4);
+            var center = (adr === 2 && adc === 2);
+            grid[rr2][cc2] = (outer || center) ? 1 : 0;
+        }
+    }
+
+    // Timing patterns
+    for (var i = 8; i < size - 8; i++) {
+        reserved[6][i] = true;
+        grid[6][i] = (i % 2 === 0) ? 1 : 0;
+        reserved[i][6] = true;
+        grid[i][6] = (i % 2 === 0) ? 1 : 0;
+    }
+
+    // Reserve center brand badge area
+    var midStart = 9, midEnd = 15;
+    for (var mr = midStart; mr <= midEnd; mr++) {
+        for (var mc = midStart; mc <= midEnd; mc++) {
+            reserved[mr][mc] = true;
+            grid[mr][mc] = 0;
+        }
+    }
+
+    // Deterministic data modules from wallet + amount + reference
+    var rng = makeSeededRng(hashQrSeed(method + '|' + amount + '|' + ref + '|SMARTBOOKSTORE'));
+    for (var y = 0; y < size; y++) {
+        for (var x = 0; x < size; x++) {
+            if (!reserved[y][x]) {
+                grid[y][x] = rng() > 0.46 ? 1 : 0;
+            }
+        }
+    }
+
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    var vb = size + pad * 2;
+    svg.setAttribute('viewBox', '0 0 ' + vb + ' ' + vb);
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', '100%');
+    svg.style.display = 'block';
+
+    var bg = document.createElementNS(ns, 'rect');
+    bg.setAttribute('width', vb);
+    bg.setAttribute('height', vb);
+    bg.setAttribute('fill', '#ffffff');
+    svg.appendChild(bg);
+
+    for (var gy = 0; gy < size; gy++) {
+        for (var gx = 0; gx < size; gx++) {
+            if (grid[gy][gx] !== 1) continue;
+            var rect = document.createElementNS(ns, 'rect');
+            rect.setAttribute('x', gx + pad);
+            rect.setAttribute('y', gy + pad);
+            rect.setAttribute('width', '0.96');
+            rect.setAttribute('height', '0.96');
+            rect.setAttribute('rx', '0.18');
+            var inFinder = (gy < 7 && gx < 7) || (gy < 7 && gx >= size - 7) || (gy >= size - 7 && gx < 7);
+            rect.setAttribute('fill', inFinder ? st.color : '#0f172a');
+            svg.appendChild(rect);
+        }
+    }
+
+    // Center brand emblem
+    var badgeBox = document.createElementNS(ns, 'rect');
+    badgeBox.setAttribute('x', midStart + pad - 0.15);
+    badgeBox.setAttribute('y', midStart + pad + 1.05);
+    badgeBox.setAttribute('width', '7.3');
+    badgeBox.setAttribute('height', '4.9');
+    badgeBox.setAttribute('rx', '1.0');
+    badgeBox.setAttribute('fill', '#ffffff');
+    badgeBox.setAttribute('stroke', st.accent);
+    badgeBox.setAttribute('stroke-width', '0.45');
+    svg.appendChild(badgeBox);
+
+    var badgeText = document.createElementNS(ns, 'text');
+    badgeText.setAttribute('x', (vb / 2));
+    badgeText.setAttribute('y', (vb / 2) + 0.65);
+    badgeText.setAttribute('text-anchor', 'middle');
+    badgeText.setAttribute('fill', st.color);
+    badgeText.setAttribute('font-family', 'Arial, sans-serif');
+    badgeText.setAttribute('font-weight', '800');
+    badgeText.setAttribute('font-size', method === 'ZALOPAY' ? '1.65' : '1.95');
+    badgeText.textContent = st.badge;
+    svg.appendChild(badgeText);
+
+    container.textContent = '';
+    container.appendChild(svg);
+}
+
+function fillDemoTransactionCode() {
+    var checked = document.querySelector('input[name="payment_method"]:checked');
+    var method = checked ? checked.value : 'QR';
+    var prefixMap = { QR: 'FT', MOMO: 'MM', VNPAY: 'VNP', ZALOPAY: 'ZP' };
+    var prefix = prefixMap[method] || 'GD';
+    var now = new Date();
+    var pad2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    var rand = Math.floor(1000 + Math.random() * 9000);
+    var code = prefix + String(now.getFullYear()).slice(-2) + pad2(now.getMonth() + 1) + pad2(now.getDate()) + rand;
+    var inp = document.getElementById('transaction_code');
+    if (inp) {
+        inp.value = code;
+        inp.focus();
+        if (typeof showToast === 'function') showToast('Đã điền mã giao dịch mẫu: ' + code, 'success');
+    }
+}
+
+function updateQrAmountAndUrl() {
+    var amount = Math.max(0, Math.round(getCheckoutPayableAmount()));
+    var amountFmt = amount.toLocaleString('vi-VN') + ' đ';
+
+    var qrAmtEl = document.getElementById('qrAmountDisplay');
+    if (qrAmtEl) qrAmtEl.textContent = amountFmt;
+    var walletAmtEl = document.getElementById('walletAmountDisplay');
+    if (walletAmtEl) walletAmtEl.textContent = amountFmt;
+
+    var refEl = document.getElementById('transferRef');
+    var ref = (refEl && refEl.value.trim()) ? refEl.value.trim() : 'SMARTBOOK';
+
+    var checked = document.querySelector('input[name="payment_method"]:checked');
+    if (checked && (checked.value === 'MOMO' || checked.value === 'VNPAY' || checked.value === 'ZALOPAY')) {
+        renderSimulatedWalletQr(checked.value, amount, ref);
+    }
+
+    var img = document.getElementById('vietQrImg');
+    if (!img) return;
+    var nextSrc = 'https://img.vietqr.io/image/VCB-0123456789-compact2.png?amount=' + amount
+        + '&addInfo=' + encodeURIComponent(ref)
+        + '&accountName=' + encodeURIComponent('SMART BOOKSTORE');
+
+    if (img.getAttribute('src') !== nextSrc) {
+        var fb = document.getElementById('vietQrFallback');
+        if (fb) fb.style.display = 'none';
+        img.style.display = 'block';
+        img.setAttribute('src', nextSrc);
+    }
+}
+
+function updatePaymentMethodUI() {
+    var checked = document.querySelector('input[name="payment_method"]:checked');
+    if (!checked) return;
+    var method = checked.value;
+
+    document.querySelectorAll('.pm-option').forEach(function (lbl) {
+        lbl.classList.toggle('is-active', lbl.getAttribute('data-pm') === method);
+    });
+
+    var qrBox = document.getElementById('qrInfoBox');
+    var walletBox = document.getElementById('walletInfoBox');
+    var txGroup = document.getElementById('transactionCodeGroup');
+    var cardBox = document.getElementById('cardInfoBox');
+
+    var isQr = method === 'QR';
+    var isWallet = (method === 'MOMO' || method === 'VNPAY' || method === 'ZALOPAY');
+    var isCard = (method === 'VISA' || method === 'MASTERCARD');
+
+    if (qrBox) qrBox.style.display = isQr ? 'block' : 'none';
+    if (walletBox) walletBox.style.display = isWallet ? 'block' : 'none';
+    if (txGroup) txGroup.style.display = (isQr || isWallet) ? 'block' : 'none';
+    if (cardBox) cardBox.style.display = isCard ? 'block' : 'none';
+
+    var txInp = document.getElementById('transaction_code');
+    if (txInp) {
+        var placeholders = {
+            QR: 'Ví dụ: FT2612009988',
+            MOMO: 'Ví dụ: MM2612001234',
+            VNPAY: 'Ví dụ: VNP2612005678',
+            ZALOPAY: 'Ví dụ: ZP2612008899'
+        };
+        if (placeholders[method]) txInp.placeholder = placeholders[method];
+    }
+
+    if (isWallet) {
+        var titleEl = document.getElementById('walletPanelTitle');
+        var nameEl = document.getElementById('walletNameDisplay');
+        var accEl = document.getElementById('walletAccountDisplay');
+        var walletMeta = {
+            MOMO: { title: 'Thanh toán qua ví điện tử MoMo', name: 'SMART BOOKSTORE (MoMo)', acc: '0988 123 456', cls: 'pm-panel pm-panel-momo' },
+            VNPAY: { title: 'Thanh toán qua VNPAY / VNPAY-QR', name: 'SMART BOOKSTORE (VNPAY)', acc: 'VNPAY-SMARTBOOK', cls: 'pm-panel pm-panel-vnpay' },
+            ZALOPAY: { title: 'Thanh toán qua ví ZaloPay', name: 'SMART BOOKSTORE (ZaloPay)', acc: '0988 123 456', cls: 'pm-panel pm-panel-zalo' }
+        };
+        var info = walletMeta[method];
+        if (info) {
+            if (titleEl) titleEl.textContent = info.title;
+            if (nameEl) nameEl.textContent = info.name;
+            if (accEl) accEl.textContent = info.acc;
+            if (walletBox) walletBox.className = info.cls;
+        }
+    }
+
+    if (isCard) {
+        var cardTitleEl = document.getElementById('cardPanelTitle');
+        if (cardTitleEl) {
+            cardTitleEl.textContent = method === 'VISA'
+                ? 'Thông tin thẻ quốc tế Visa'
+                : 'Thông tin thẻ quốc tế Mastercard';
+        }
+    }
+
+    updateQrAmountAndUrl();
+}
+
+function copyPaymentText(text, btn) {
+    var done = function () {
+        if (typeof showToast === 'function') showToast('Đã sao chép: ' + text, 'success');
+        if (btn) {
+            var old = btn.textContent;
+            btn.textContent = 'Đã chép!';
+            setTimeout(function () { btn.textContent = old; }, 1400);
+        }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); } catch (e) {}
+            document.body.removeChild(ta);
+            done();
+        });
+    } else {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(ta);
+        done();
+    }
+}
+
+function formatCardNumber(input) {
+    var digits = (input.value || '').replace(/\D+/g, '').slice(0, 19);
+    var parts = digits.match(/.{1,4}/g);
+    input.value = parts ? parts.join(' ') : digits;
+}
+
+function formatCardExpiry(input) {
+    var digits = (input.value || '').replace(/\D+/g, '').slice(0, 4);
+    if (digits.length >= 3) {
+        input.value = digits.slice(0, 2) + '/' + digits.slice(2);
+    } else {
+        input.value = digits;
+    }
 }
 
 function toggleBankInfo(show) {
@@ -200,9 +659,10 @@ document.addEventListener('DOMContentLoaded', function () {
         restartHeroTimer();
     }
 
-    // Banking radio state restore
-    var bankingRadio = document.querySelector('input[name="payment_method"][value="BANKING"]');
-    if (bankingRadio && bankingRadio.checked) toggleBankInfo(true);
+    // Payment method UI state restore
+    if (document.querySelector('input[name="payment_method"]')) {
+        updatePaymentMethodUI();
+    }
 
     // Back to top button
     var topBtn = document.getElementById('backToTop');
@@ -381,41 +841,185 @@ function applyCouponChip(code) {
     }
 }
 
+function normalizeAddrVN(text) {
+    return String(text || '').toLowerCase()
+        .replace(/[àáảãạăằắẳẵặâầấẩẫậ]/g, 'a')
+        .replace(/[èéẻẽẹêềếểễệ]/g, 'e')
+        .replace(/[ìíỉĩị]/g, 'i')
+        .replace(/[òóỏõọôồốổỗộơờớởỡợ]/g, 'o')
+        .replace(/[ùúủũụưừứửữự]/g, 'u')
+        .replace(/[ỳýỷỹỵ]/g, 'y')
+        .replace(/đ/g, 'd');
+}
+
+function detectShippingZoneJS(address) {
+    var norm = normalizeAddrVN(address).trim();
+    if (!norm) return 'inner_hcm';
+    var outerKws = ['binh chanh', 'cu chi', 'hoc mon', 'nha be', 'can gio'];
+    for (var i = 0; i < outerKws.length; i++) {
+        if (norm.indexOf(outerKws[i]) !== -1) return 'outer_hcm';
+    }
+    var innerKws = ['tp.hcm', 'tphcm', 'tp hcm', 'ho chi minh', 'sai gon', 'saigon', 'thu duc', 'binh thanh', 'phu nhuan', 'tan binh', 'tan phu', 'go vap', 'binh tan'];
+    for (var j = 0; j < innerKws.length; j++) {
+        if (norm.indexOf(innerKws[j]) !== -1) return 'inner_hcm';
+    }
+    if (/(?:^|[^a-z])(?:quan|q\.?)\s*(?:[1-9]|1[0-2])(?:$|[^0-9])/.test(norm)) {
+        return 'inner_hcm';
+    }
+    return 'province';
+}
+
+function calculateShippingFeeJS(subtotal, totalQty, zone, method) {
+    var FREE_THRESHOLD = 250000;
+    var BASE = { inner_hcm: 15000, outer_hcm: 22000, province: 30000 };
+    var EXPRESS = { inner_hcm: 15000, outer_hcm: 20000, province: 20000 };
+    var LABELS = { inner_hcm: 'Nội thành TP.HCM', outer_hcm: 'Ngoại thành TP.HCM', province: 'Tỉnh / TP khác' };
+
+    if (subtotal <= 0 || totalQty <= 0) {
+        return { fee: 0, baseFee: 0, weightFee: 0, expressFee: 0, isFree: false, amountToFree: FREE_THRESHOLD, zoneLabel: LABELS[zone] || LABELS.inner_hcm };
+    }
+
+    var baseFee = BASE[zone] || 30000;
+    var extraQty = Math.max(0, totalQty - 3);
+    var weightFee = Math.min(30000, extraQty * 3000);
+    var expressFee = (method === 'express') ? (EXPRESS[zone] || 20000) : 0;
+    var isFreeEligible = subtotal >= FREE_THRESHOLD;
+    var finalFee = isFreeEligible ? (method === 'express' ? expressFee : 0) : (baseFee + weightFee + expressFee);
+
+    return {
+        fee: finalFee,
+        baseFee: baseFee,
+        weightFee: weightFee,
+        expressFee: expressFee,
+        extraQty: extraQty,
+        isFreeEligible: isFreeEligible,
+        amountToFree: Math.max(0, FREE_THRESHOLD - subtotal),
+        zoneLabel: LABELS[zone] || LABELS.inner_hcm,
+        method: method
+    };
+}
+
 function updateCheckoutCouponPreview() {
     var inp = document.getElementById('coupon_code');
     var subEl = document.getElementById('checkoutSubtotal');
     var discRow = document.getElementById('discountRow');
+    var discLbl = document.getElementById('discountLabel');
     var discVal = document.getElementById('checkoutDiscount');
+    var shipFeeEl = document.getElementById('checkoutShippingFee');
+    var shipBreakEl = document.getElementById('shippingBreakdown');
+    var freeNoteEl = document.getElementById('freeShipProgress');
     var totalEl = document.getElementById('checkoutTotal');
     var hintEl = document.getElementById('couponHint');
-    if (!inp || !subEl || !totalEl) return;
+    if (!subEl || !totalEl) return;
 
     var subtotal = parseFloat(subEl.getAttribute('data-val')) || 0;
-    var code = inp.value.trim().toUpperCase();
-    var discount = 0;
-    var hint = '';
+    var totalQty = parseInt(subEl.getAttribute('data-qty'), 10) || 0;
 
-    if (code === 'UIT10') {
-        discount = Math.min(50000, Math.round(subtotal * 0.10));
-        hint = '✓ Áp dụng UIT10: giảm 10% (tối đa 50.000 đ)';
+    var zoneSel = document.getElementById('shipping_zone');
+    var zone = zoneSel ? zoneSel.value : 'inner_hcm';
+    var shipRadio = document.querySelector('input[name="shipping_method"]:checked');
+    var shipMethod = shipRadio ? shipRadio.value : 'standard';
+
+    document.querySelectorAll('.ship-option').forEach(function (lbl) {
+        lbl.classList.toggle('is-active', lbl.getAttribute('data-ship') === shipMethod);
+    });
+
+    var ship = calculateShippingFeeJS(subtotal, totalQty, zone, shipMethod);
+    if (shipFeeEl) {
+        if (subtotal <= 0) {
+            shipFeeEl.textContent = '0 đ';
+            shipFeeEl.style.color = '';
+        } else if (ship.fee <= 0) {
+            shipFeeEl.textContent = 'Miễn phí';
+            shipFeeEl.style.color = '#16a34a';
+        } else {
+            shipFeeEl.textContent = ship.fee.toLocaleString('vi-VN') + ' đ';
+            shipFeeEl.style.color = '';
+        }
+    }
+
+    if (shipBreakEl) {
+        if (subtotal <= 0) {
+            shipBreakEl.textContent = '';
+        } else {
+            var parts = [ship.zoneLabel];
+            if (ship.isFreeEligible && shipMethod === 'standard') {
+                parts.push('Miễn phí giao tiêu chuẩn (đơn ≥ 250k)');
+            } else if (ship.isFreeEligible && shipMethod === 'express') {
+                parts.push('Đã miễn phí cơ bản, chỉ phụ thu giao nhanh +' + ship.expressFee.toLocaleString('vi-VN') + ' đ');
+            } else {
+                parts.push('Cơ bản ' + ship.baseFee.toLocaleString('vi-VN') + ' đ');
+                if (ship.weightFee > 0) parts.push('phụ phí ' + ship.extraQty + ' cuốn +' + ship.weightFee.toLocaleString('vi-VN') + ' đ');
+                if (ship.expressFee > 0) parts.push('giao nhanh +' + ship.expressFee.toLocaleString('vi-VN') + ' đ');
+            }
+            shipBreakEl.textContent = parts.join(' • ');
+        }
+    }
+
+    if (freeNoteEl) {
+        if (subtotal > 0 && ship.amountToFree > 0) {
+            freeNoteEl.style.display = 'block';
+            freeNoteEl.className = 'ship-free-note';
+            freeNoteEl.textContent = '🚚 Mua thêm ' + ship.amountToFree.toLocaleString('vi-VN') + ' đ để được miễn phí giao hàng tiêu chuẩn!';
+        } else if (subtotal >= 250000) {
+            freeNoteEl.style.display = 'block';
+            freeNoteEl.className = 'ship-free-note is-done';
+            freeNoteEl.textContent = '🎉 Đơn hàng đủ điều kiện miễn phí giao hàng tiêu chuẩn!';
+        } else {
+            freeNoteEl.style.display = 'none';
+        }
+    }
+
+    var code = inp ? inp.value.trim().toUpperCase() : '';
+    var bookDiscount = 0;
+    var shipDiscount = 0;
+    var hint = '';
+    var labelText = 'Giảm giá voucher:';
+
+    if (subtotal <= 0) {
+        bookDiscount = 0;
+        shipDiscount = 0;
+        hint = '';
+    } else if (code === 'UIT10') {
+        bookDiscount = Math.min(50000, Math.round(subtotal * 0.10));
+        hint = '✓ Áp dụng UIT10: giảm 10% tiền sách (tối đa 50.000 đ)';
     } else if (code === 'FREESHIP') {
-        if (subtotal >= 150000) { discount = 25000; hint = '✓ Áp dụng FREESHIP: giảm 25.000 đ'; }
-        else hint = 'Mã FREESHIP yêu cầu đơn tối thiểu 150.000 đ';
+        if (subtotal < 150000) {
+            hint = 'Mã FREESHIP yêu cầu đơn tối thiểu 150.000 đ';
+        } else if (ship.fee <= 0) {
+            hint = 'Đơn đã được miễn phí giao hàng — thử mã UIT10 hoặc BOOK50K nhé!';
+        } else {
+            shipDiscount = Math.min(25000, ship.fee);
+            labelText = 'Hỗ trợ phí ship (FREESHIP):';
+            hint = '✓ Áp dụng FREESHIP: giảm ' + shipDiscount.toLocaleString('vi-VN') + ' đ phí giao hàng';
+        }
     } else if (code === 'BOOK50K') {
-        if (subtotal >= 300000) { discount = 50000; hint = '✓ Áp dụng BOOK50K: giảm 50.000 đ'; }
-        else hint = 'Mã BOOK50K yêu cầu đơn tối thiểu 300.000 đ';
+        if (subtotal >= 300000) {
+            bookDiscount = 50000;
+            hint = '✓ Áp dụng BOOK50K: giảm 50.000 đ tiền sách';
+        } else {
+            hint = 'Mã BOOK50K yêu cầu đơn tối thiểu 300.000 đ';
+        }
     } else if (code !== '') {
         hint = 'Mã chưa hợp lệ (thử: UIT10, FREESHIP, BOOK50K)';
     }
 
+    var totalDiscount = bookDiscount + shipDiscount;
     if (discRow && discVal) {
-        discRow.style.display = discount > 0 ? 'flex' : 'none';
-        discVal.textContent = '-' + discount.toLocaleString('vi-VN') + ' đ';
+        discRow.style.display = totalDiscount > 0 ? 'flex' : 'none';
+        if (discLbl) discLbl.textContent = labelText;
+        discVal.textContent = '-' + totalDiscount.toLocaleString('vi-VN') + ' đ';
     }
-    totalEl.textContent = Math.max(0, subtotal - discount).toLocaleString('vi-VN') + ' đ';
+
+    var finalPayable = Math.max(0, subtotal - bookDiscount) + Math.max(0, ship.fee - shipDiscount);
+    totalEl.setAttribute('data-payable', finalPayable);
+    totalEl.textContent = finalPayable.toLocaleString('vi-VN') + ' đ';
     if (hintEl) {
         hintEl.textContent = hint;
-        hintEl.style.color = discount > 0 ? '#16a34a' : '#d97706';
+        hintEl.style.color = totalDiscount > 0 ? '#16a34a' : '#d97706';
+    }
+    if (typeof updateQrAmountAndUrl === 'function') {
+        updateQrAmountAndUrl();
     }
 }
 
@@ -483,5 +1087,42 @@ document.addEventListener('DOMContentLoaded', function () {
     if (couponInp) {
         couponInp.addEventListener('input', updateCheckoutCouponPreview);
         updateCheckoutCouponPreview();
+    }
+
+    var cartQtyInputs = document.querySelectorAll('.cart-qty-input');
+    if (cartQtyInputs.length) {
+        cartQtyInputs.forEach(function (qInp) {
+            qInp.addEventListener('input', updateCartSelectionSummary);
+            qInp.addEventListener('change', function () {
+                var max = parseInt(qInp.getAttribute('max'), 10) || 0;
+                var val = parseInt(qInp.value, 10) || 1;
+                if (val < 1) val = 1;
+                if (max > 0 && val > max) val = max;
+                qInp.value = val;
+                updateCartSelectionSummary();
+            });
+        });
+        updateCartSelectionSummary();
+    }
+
+    if (document.querySelectorAll('.checkout-item-check').length) {
+        updateCheckoutSelection();
+    }
+
+    var addrInp = document.getElementById('shipping_address');
+    var zoneSel = document.getElementById('shipping_zone');
+    if (addrInp && zoneSel) {
+        addrInp.addEventListener('input', function () {
+            if (!window._manualShippingZone) {
+                var detected = detectShippingZoneJS(addrInp.value);
+                if (zoneSel.value !== detected) {
+                    zoneSel.value = detected;
+                    var hint = document.getElementById('shippingZoneHint');
+                    var names = { inner_hcm: 'Nội thành TP.HCM', outer_hcm: 'Ngoại thành TP.HCM', province: 'Tỉnh / TP khác' };
+                    if (hint) hint.textContent = 'Đã tự nhận diện: ' + (names[detected] || '') + ' (có thể chọn lại).';
+                }
+            }
+            updateCheckoutCouponPreview();
+        });
     }
 });

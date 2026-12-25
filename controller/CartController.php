@@ -65,6 +65,14 @@ class CartController {
             ];
         }
 
+        if (isset($_SESSION['checkout_selected']) && is_array($_SESSION['checkout_selected'])) {
+            $sel = array_map('intval', $_SESSION['checkout_selected']);
+            if (!in_array($bookId, $sel, true)) {
+                $sel[] = $bookId;
+                $_SESSION['checkout_selected'] = $sel;
+            }
+        }
+
         $okMsg = "Đã thêm \"{$book['title']}\" vào giỏ hàng!";
         if ($isAjax) {
             if (ob_get_length()) ob_clean();
@@ -104,8 +112,25 @@ class CartController {
         return $synced;
     }
 
+    private function resolveSelectedIds(array $cart, ?array $overrideIds = null): array {
+        $validIds = array_map('intval', array_keys($cart));
+        if (empty($validIds)) {
+            return [];
+        }
+        if ($overrideIds !== null) {
+            $picked = array_unique(array_map('intval', $overrideIds));
+            return array_values(array_intersect($validIds, $picked));
+        }
+        if (isset($_SESSION['checkout_selected']) && is_array($_SESSION['checkout_selected'])) {
+            $saved = array_unique(array_map('intval', $_SESSION['checkout_selected']));
+            return array_values(array_intersect($validIds, $saved));
+        }
+        return $validIds;
+    }
+
     public function viewCart(): void {
         $cart = $this->syncCartWithDb();
+        $selectedIds = $this->resolveSelectedIds($cart);
         $pageTitle = 'Giỏ hàng - Smart Bookstore';
         require __DIR__ . '/../views/layouts/header.php';
         require __DIR__ . '/../views/client/cart.php';
@@ -135,6 +160,12 @@ class CartController {
                     }
                 }
             }
+            if (isset($_POST['has_selection_form'])) {
+                $postedIds = (isset($_POST['selected_ids']) && is_array($_POST['selected_ids']))
+                    ? $_POST['selected_ids']
+                    : [];
+                $_SESSION['checkout_selected'] = $this->resolveSelectedIds($_SESSION['cart'] ?? [], $postedIds);
+            }
             set_flash('success', 'Đã cập nhật số lượng giỏ hàng!');
         }
         redirect('index.php?action=cart');
@@ -148,48 +179,152 @@ class CartController {
 
         if ($clearAll) {
             $_SESSION['cart'] = [];
+            unset($_SESSION['checkout_selected']);
             set_flash('success', 'Đã làm trống toàn bộ giỏ hàng!');
         } elseif ($bookId > 0 && isset($_SESSION['cart'][$bookId])) {
             $title = $_SESSION['cart'][$bookId]['title'];
             unset($_SESSION['cart'][$bookId]);
+            if (isset($_SESSION['checkout_selected']) && is_array($_SESSION['checkout_selected'])) {
+                $_SESSION['checkout_selected'] = array_values(array_diff(
+                    array_map('intval', $_SESSION['checkout_selected']),
+                    [$bookId]
+                ));
+            }
             set_flash('success', "Đã xóa \"{$title}\" khỏi giỏ hàng!");
         }
         redirect('index.php?action=cart');
     }
 
     public function payment(): void {
+        // Xử lý khi người dùng nhấn "Tiến hành thanh toán" từ trang giỏ hàng (kèm checkbox & số lượng mới nhất)
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['from_cart'])) {
+            if (!verify_csrf()) {
+                set_flash('error', 'Yêu cầu không hợp lệ hoặc phiên làm việc đã hết hạn (CSRF). Vui lòng thử lại.');
+                redirect('index.php?action=cart');
+            }
+
+            if (!empty($_POST['quantities']) && is_array($_POST['quantities']) && !empty($_SESSION['cart'])) {
+                foreach ($_POST['quantities'] as $bookId => $qty) {
+                    $bookId = (int)$bookId;
+                    $qty    = (int)$qty;
+                    if (!isset($_SESSION['cart'][$bookId])) {
+                        continue;
+                    }
+                    if ($qty > 0) {
+                        $book = $this->bookModel->getBookById($bookId);
+                        $maxStock = $book ? (int)$book['stock_qty'] : 0;
+                        if ($maxStock <= 0) {
+                            unset($_SESSION['cart'][$bookId]);
+                        } else {
+                            $_SESSION['cart'][$bookId]['quantity'] = min($maxStock, $qty);
+                            $_SESSION['cart'][$bookId]['stock'] = $maxStock;
+                        }
+                    }
+                }
+            }
+
+            $cartNow = $this->syncCartWithDb();
+            $postedIds = (isset($_POST['selected_ids']) && is_array($_POST['selected_ids']))
+                ? $_POST['selected_ids']
+                : [];
+            $selectedIds = $this->resolveSelectedIds($cartNow, $postedIds);
+            $_SESSION['checkout_selected'] = $selectedIds;
+
+            if (!empty($cartNow) && empty($selectedIds)) {
+                set_flash('warning', 'Vui lòng chọn ít nhất một cuốn sách trong giỏ hàng để thanh toán!');
+                redirect('index.php?action=cart');
+            }
+
+            require_login('Vui lòng đăng nhập trước khi tiến hành thanh toán đơn hàng.');
+            redirect('index.php?action=payment');
+        }
+
         require_login('Vui lòng đăng nhập trước khi tiến hành thanh toán đơn hàng.');
         $cart = $this->syncCartWithDb();
+        $selectedIds = $this->resolveSelectedIds($cart);
         $errorMsg = '';
         $successOrder = null;
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_confirm_payment'])) {
+            $postedIds = (isset($_POST['selected_ids']) && is_array($_POST['selected_ids']))
+                ? $_POST['selected_ids']
+                : [];
+            $selectedIds = $this->resolveSelectedIds($cart, $postedIds);
+            $_SESSION['checkout_selected'] = $selectedIds;
+
+            $selectedCart = [];
+            foreach ($selectedIds as $sid) {
+                if (isset($cart[$sid])) {
+                    $selectedCart[$sid] = $cart[$sid];
+                }
+            }
+
             if (!verify_csrf()) {
                 $errorMsg = 'Phiên thanh toán không hợp lệ (CSRF). Vui lòng thử lại.';
             } elseif (empty($cart)) {
                 $errorMsg = 'Giỏ hàng trống hoặc sách đã hết hàng!';
+            } elseif (empty($selectedCart)) {
+                $errorMsg = 'Vui lòng chọn ít nhất một cuốn sách trong giỏ hàng để thanh toán!';
             } else {
                 $receiverName    = trim($_POST['receiver_name'] ?? '');
                 $receiverPhone   = trim($_POST['receiver_phone'] ?? '');
                 $shippingAddress = trim($_POST['shipping_address'] ?? '');
-                $paymentMethod   = ($_POST['payment_method'] ?? 'COD') === 'BANKING' ? 'BANKING' : 'COD';
+                $allowedMethods  = ['COD', 'QR', 'VISA', 'MASTERCARD', 'MOMO', 'VNPAY', 'ZALOPAY'];
+                $rawMethod       = strtoupper(trim((string)($_POST['payment_method'] ?? 'COD')));
+                $paymentMethod   = in_array($rawMethod, $allowedMethods, true) ? $rawMethod : 'COD';
                 $transactionCode = trim($_POST['transaction_code'] ?? '');
                 $couponCode      = trim($_POST['coupon_code'] ?? '');
                 $note            = trim($_POST['note'] ?? '');
+                $rawShipMethod   = (string)($_POST['shipping_method'] ?? 'standard');
+                $shippingMethod  = in_array($rawShipMethod, Order::ALLOWED_SHIPPING_METHODS, true)
+                    ? $rawShipMethod
+                    : 'standard';
+                $rawShipZone     = (string)($_POST['shipping_zone'] ?? '');
+                $shippingZone    = in_array($rawShipZone, Order::ALLOWED_SHIPPING_ZONES, true)
+                    ? $rawShipZone
+                    : '';
+
+                $qrWalletMethods = ['QR', 'MOMO', 'VNPAY', 'ZALOPAY'];
+                $cardMethods     = ['VISA', 'MASTERCARD'];
 
                 $phoneClean = preg_replace('/\s+/', '', $receiverPhone);
                 if ($receiverName === '' || $receiverPhone === '' || $shippingAddress === '') {
                     $errorMsg = 'Vui lòng nhập đầy đủ họ tên, số điện thoại và địa chỉ nhận hàng!';
                 } elseif (!preg_match('/^[0-9]{9,11}$/', $phoneClean)) {
                     $errorMsg = 'Số điện thoại không hợp lệ (cần từ 9 đến 11 chữ số)!';
-                } elseif ($paymentMethod === 'BANKING' && $transactionCode === '') {
-                    $errorMsg = 'Vui lòng nhập mã giao dịch chuyển khoản để xác nhận thanh toán!';
-                } else {
+                } elseif (in_array($paymentMethod, $qrWalletMethods, true) && $transactionCode === '') {
+                    $errorMsg = 'Vui lòng nhập mã giao dịch / mã tham chiếu để xác nhận thanh toán (' . payment_method_label($paymentMethod) . ')!';
+                } elseif (in_array($paymentMethod, $cardMethods, true)) {
+                    $cardHolder = trim($_POST['card_holder'] ?? '');
+                    $cardNumber = preg_replace('/\D+/', '', (string)($_POST['card_number'] ?? ''));
+                    $cardExpiry = trim($_POST['card_expiry'] ?? '');
+                    $cardCvv    = trim($_POST['card_cvv'] ?? '');
+
+                    if ($cardHolder === '') {
+                        $errorMsg = 'Vui lòng nhập tên chủ thẻ in trên thẻ!';
+                    } elseif (!preg_match('/^[0-9]{13,19}$/', $cardNumber)) {
+                        $errorMsg = 'Số thẻ không hợp lệ (cần từ 13 đến 19 chữ số)!';
+                    } elseif (!preg_match('/^(0[1-9]|1[0-2])\/([0-9]{2})$/', $cardExpiry, $expMatch)) {
+                        $errorMsg = 'Ngày hết hạn không hợp lệ (định dạng MM/YY, ví dụ: 08/29)!';
+                    } elseif ((int)($expMatch[2] . $expMatch[1]) < (int)date('ym')) {
+                        $errorMsg = 'Thẻ đã hết hạn sử dụng. Vui lòng kiểm tra lại hoặc chọn phương thức khác!';
+                    } elseif (!preg_match('/^[0-9]{3,4}$/', $cardCvv)) {
+                        $errorMsg = 'Mã bảo mật CVV/CVC không hợp lệ (cần 3 hoặc 4 chữ số)!';
+                    } else {
+                        // Chỉ lưu 4 số cuối đã che, tuyệt đối không lưu số thẻ đầy đủ hoặc CVV.
+                        $prefix = ($paymentMethod === 'VISA') ? 'VISA' : 'MC';
+                        $transactionCode = $prefix . '-****-' . substr($cardNumber, -4);
+                    }
+                }
+
+                if ($errorMsg === '') {
                     $userId = (int)current_user()['user_id'];
-                    $res = $this->orderModel->createOrder($userId, $cart, [
+                    $res = $this->orderModel->createOrder($userId, $selectedCart, [
                         'receiver_name'    => $receiverName,
                         'receiver_phone'   => $phoneClean,
                         'shipping_address' => $shippingAddress,
+                        'shipping_method'  => $shippingMethod,
+                        'shipping_zone'    => $shippingZone !== '' ? $shippingZone : null,
                         'payment_method'   => $paymentMethod,
                         'transaction_code' => $transactionCode,
                         'coupon_code'      => $couponCode,
@@ -197,21 +332,32 @@ class CartController {
                     ]);
 
                     if ($res['ok']) {
-                        $_SESSION['cart'] = [];
+                        // Chỉ xóa những sách đã đặt mua, giữ lại các sách chưa chọn trong giỏ hàng
+                        foreach (array_keys($selectedCart) as $purchasedId) {
+                            unset($_SESSION['cart'][$purchasedId]);
+                        }
+                        unset($_SESSION['checkout_selected']);
+                        $cart = $_SESSION['cart'] ?? [];
+                        $selectedIds = $this->resolveSelectedIds($cart);
+
                         $successOrder = [
-                            'order_id'         => $res['order_id'],
-                            'subtotal'         => $res['subtotal'],
-                            'coupon_code'      => $res['coupon_code'],
-                            'discount_amount'  => $res['discount_amount'],
-                            'total_amount'     => $res['total_amount'],
-                            'status'           => $res['status'],
-                            'receiver_name'    => $receiverName,
-                            'receiver_phone'   => $phoneClean,
-                            'shipping_address' => $shippingAddress,
-                            'payment_method'   => $paymentMethod,
-                            'transaction_code' => $transactionCode,
+                            'order_id'             => $res['order_id'],
+                            'subtotal'             => $res['subtotal'],
+                            'shipping_method'      => $res['shipping_method'],
+                            'shipping_zone'        => $res['shipping_zone'],
+                            'shipping_fee'         => $res['shipping_fee'],
+                            'shipping_discount'    => $res['shipping_discount'],
+                            'coupon_code'          => $res['coupon_code'],
+                            'discount_amount'      => $res['discount_amount'],
+                            'total_amount'         => $res['total_amount'],
+                            'status'               => $res['status'],
+                            'receiver_name'        => $receiverName,
+                            'receiver_phone'       => $phoneClean,
+                            'shipping_address'     => $shippingAddress,
+                            'payment_method'       => $paymentMethod,
+                            'transaction_code'     => $transactionCode,
+                            'remaining_cart_count' => cart_count(),
                         ];
-                        $cart = [];
                     } else {
                         $errorMsg = $res['message'];
                     }

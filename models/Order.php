@@ -4,6 +4,145 @@ class Order {
     private PDO $pdo;
 
     public const ALLOWED_STATUSES = ['Pending', 'Processing', 'Shipping', 'Completed', 'Cancelled'];
+    public const ALLOWED_PAYMENT_METHODS = ['COD', 'QR', 'BANKING', 'VISA', 'MASTERCARD', 'MOMO', 'VNPAY', 'ZALOPAY'];
+    public const ALLOWED_SHIPPING_METHODS = ['standard', 'express'];
+    public const ALLOWED_SHIPPING_ZONES = ['inner_hcm', 'outer_hcm', 'province'];
+
+    public const FREE_SHIP_THRESHOLD = 250000.0;
+    public const ZONE_BASE_FEES = [
+        'inner_hcm' => 15000.0,
+        'outer_hcm' => 22000.0,
+        'province'  => 30000.0,
+    ];
+    public const EXPRESS_SURCHARGE = [
+        'inner_hcm' => 15000.0,
+        'outer_hcm' => 20000.0,
+        'province'  => 20000.0,
+    ];
+    public const FREE_QTY_LIMIT = 3;
+    public const EXTRA_QTY_FEE  = 3000.0;
+    public const MAX_EXTRA_FEE  = 30000.0;
+
+    /**
+     * Bỏ dấu tiếng Việt cơ bản để nhận diện khu vực giao hàng từ địa chỉ.
+     */
+    private static function normalizeAddress(string $text): string {
+        $text = mb_strtolower($text, 'UTF-8');
+        $map = [
+            'à'=>'a','á'=>'a','ả'=>'a','ã'=>'a','ạ'=>'a',
+            'ă'=>'a','ằ'=>'a','ắ'=>'a','ẳ'=>'a','ẵ'=>'a','ặ'=>'a',
+            'â'=>'a','ầ'=>'a','ấ'=>'a','ẩ'=>'a','ẫ'=>'a','ậ'=>'a',
+            'è'=>'e','é'=>'e','ẻ'=>'e','ẽ'=>'e','ẹ'=>'e',
+            'ê'=>'e','ề'=>'e','ế'=>'e','ể'=>'e','ễ'=>'e','ệ'=>'e',
+            'ì'=>'i','í'=>'i','ỉ'=>'i','ĩ'=>'i','ị'=>'i',
+            'ò'=>'o','ó'=>'o','ỏ'=>'o','õ'=>'o','ọ'=>'o',
+            'ô'=>'o','ồ'=>'o','ố'=>'o','ổ'=>'o','ỗ'=>'o','ộ'=>'o',
+            'ơ'=>'o','ờ'=>'o','ớ'=>'o','ở'=>'o','ỡ'=>'o','ợ'=>'o',
+            'ù'=>'u','ú'=>'u','ủ'=>'u','ũ'=>'u','ụ'=>'u',
+            'ư'=>'u','ừ'=>'u','ứ'=>'u','ử'=>'u','ữ'=>'u','ự'=>'u',
+            'ỳ'=>'y','ý'=>'y','ỷ'=>'y','ỹ'=>'y','ỵ'=>'y',
+            'đ'=>'d',
+        ];
+        return strtr($text, $map);
+    }
+
+    /**
+     * Tự động nhận diện vùng giao hàng từ chuỗi địa chỉ.
+     */
+    public static function detectShippingZone(string $address): string {
+        $norm = self::normalizeAddress($address);
+        if (trim($norm) === '') {
+            return 'inner_hcm';
+        }
+
+        // Ngoại thành TP.HCM (kiểm tra trước để tránh bị bắt nhầm bởi từ khóa "tphcm")
+        foreach (['binh chanh', 'cu chi', 'hoc mon', 'nha be', 'can gio'] as $kw) {
+            if (strpos($norm, $kw) !== false) {
+                return 'outer_hcm';
+            }
+        }
+
+        // Nội thành TP.HCM
+        $innerKws = [
+            'tp.hcm', 'tphcm', 'tp hcm', 'ho chi minh', 'sai gon', 'saigon',
+            'thu duc', 'binh thanh', 'phu nhuan', 'tan binh', 'tan phu', 'go vap', 'binh tan',
+        ];
+        foreach ($innerKws as $kw) {
+            if (strpos($norm, $kw) !== false) {
+                return 'inner_hcm';
+            }
+        }
+        if (preg_match('/(?:^|[^\p{L}])(?:quan|q\.?)\s*(?:[1-9]|1[0-2])(?:$|[^\p{N}])/u', $norm)) {
+            return 'inner_hcm';
+        }
+
+        return 'province';
+    }
+
+    /**
+     * Thuật toán tính phí vận chuyển theo vùng, phương thức giao, số lượng sách và ngưỡng freeship.
+     */
+    public static function calculateShippingFee(
+        float $subtotal,
+        int $totalQty,
+        string $address = '',
+        string $shippingMethod = 'standard',
+        ?string $zoneOverride = null
+    ): array {
+        if ($subtotal <= 0 || $totalQty <= 0) {
+            return [
+                'zone'             => 'inner_hcm',
+                'zone_label'       => 'Nội thành TP.HCM',
+                'method'           => 'standard',
+                'base_fee'         => 0.0,
+                'weight_surcharge' => 0.0,
+                'express_fee'      => 0.0,
+                'raw_fee'          => 0.0,
+                'fee'              => 0.0,
+                'is_free_shipping' => false,
+                'amount_to_free'   => self::FREE_SHIP_THRESHOLD,
+            ];
+        }
+
+        $method = in_array($shippingMethod, self::ALLOWED_SHIPPING_METHODS, true) ? $shippingMethod : 'standard';
+        $zone = ($zoneOverride !== null && in_array($zoneOverride, self::ALLOWED_SHIPPING_ZONES, true))
+            ? $zoneOverride
+            : self::detectShippingZone($address);
+
+        $zoneLabels = [
+            'inner_hcm' => 'Nội thành TP.HCM',
+            'outer_hcm' => 'Ngoại thành TP.HCM',
+            'province'  => 'Tỉnh / TP khác',
+        ];
+
+        $baseFee = self::ZONE_BASE_FEES[$zone] ?? 30000.0;
+        $extraQty = max(0, $totalQty - self::FREE_QTY_LIMIT);
+        $weightSurcharge = min(self::MAX_EXTRA_FEE, $extraQty * self::EXTRA_QTY_FEE);
+        $expressFee = ($method === 'express') ? (self::EXPRESS_SURCHARGE[$zone] ?? 20000.0) : 0.0;
+        $rawFee = $baseFee + $weightSurcharge + $expressFee;
+
+        $isFreeEligible = ($subtotal >= self::FREE_SHIP_THRESHOLD);
+        if ($isFreeEligible) {
+            // Đơn từ 250.000đ: miễn phí toàn bộ phí giao tiêu chuẩn & phụ phí cân nặng;
+            // nếu chọn giao nhanh thì chỉ thu phần chênh lệch hỏa tốc.
+            $finalFee = ($method === 'express') ? $expressFee : 0.0;
+        } else {
+            $finalFee = $rawFee;
+        }
+
+        return [
+            'zone'             => $zone,
+            'zone_label'       => $zoneLabels[$zone],
+            'method'           => $method,
+            'base_fee'         => $baseFee,
+            'weight_surcharge' => $weightSurcharge,
+            'express_fee'      => $expressFee,
+            'raw_fee'          => $rawFee,
+            'fee'              => $finalFee,
+            'is_free_shipping' => ($finalFee <= 0.0),
+            'amount_to_free'   => max(0.0, self::FREE_SHIP_THRESHOLD - $subtotal),
+        ];
+    }
 
     public function __construct(PDO $pdo) {
         $this->pdo = $pdo;
@@ -11,31 +150,71 @@ class Order {
 
     /**
      * Đánh giá mã giảm giá (Voucher) phía server.
+     * Trả về cả phần giảm tiền sách (book_discount) và giảm phí ship (shipping_discount).
      */
-    public static function evaluateCoupon(string $rawCode, float $subtotal): array {
+    public static function evaluateCoupon(string $rawCode, float $subtotal, float $shippingFee = 0.0): array {
         $code = strtoupper(trim($rawCode));
         if ($code === '') {
-            return ['valid' => true, 'code' => null, 'discount' => 0.0, 'label' => ''];
+            return ['valid' => true, 'code' => null, 'discount' => 0.0, 'book_discount' => 0.0, 'shipping_discount' => 0.0, 'label' => ''];
         }
 
         if ($code === 'UIT10') {
             $discount = min(50000.0, round($subtotal * 0.10));
-            return ['valid' => true, 'code' => $code, 'discount' => $discount, 'label' => 'Giảm 10% (tối đa 50.000 đ)'];
+            return ['valid' => true, 'code' => $code, 'discount' => $discount, 'book_discount' => $discount, 'shipping_discount' => 0.0, 'label' => 'Giảm 10% (tối đa 50.000 đ)'];
         }
         if ($code === 'FREESHIP') {
             if ($subtotal < 150000) {
-                return ['valid' => false, 'code' => null, 'discount' => 0.0, 'message' => 'Mã FREESHIP chỉ áp dụng cho đơn từ 150.000 đ!'];
+                return ['valid' => false, 'code' => null, 'discount' => 0.0, 'book_discount' => 0.0, 'shipping_discount' => 0.0, 'message' => 'Mã FREESHIP chỉ áp dụng cho đơn từ 150.000 đ!'];
             }
-            return ['valid' => true, 'code' => $code, 'discount' => 25000.0, 'label' => 'Hỗ trợ phí giao hàng (-25.000 đ)'];
+            if ($shippingFee <= 0) {
+                return ['valid' => false, 'code' => null, 'discount' => 0.0, 'book_discount' => 0.0, 'shipping_discount' => 0.0, 'message' => 'Đơn hàng này đã được miễn phí giao hàng! Bạn có thể đổi sang mã UIT10 hoặc BOOK50K.'];
+            }
+            $shipDisc = min(25000.0, $shippingFee);
+            return ['valid' => true, 'code' => $code, 'discount' => $shipDisc, 'book_discount' => 0.0, 'shipping_discount' => $shipDisc, 'label' => 'Hỗ trợ phí giao hàng (tối đa -25.000 đ)'];
         }
         if ($code === 'BOOK50K') {
             if ($subtotal < 300000) {
-                return ['valid' => false, 'code' => null, 'discount' => 0.0, 'message' => 'Mã BOOK50K chỉ áp dụng cho đơn từ 300.000 đ!'];
+                return ['valid' => false, 'code' => null, 'discount' => 0.0, 'book_discount' => 0.0, 'shipping_discount' => 0.0, 'message' => 'Mã BOOK50K chỉ áp dụng cho đơn từ 300.000 đ!'];
             }
-            return ['valid' => true, 'code' => $code, 'discount' => 50000.0, 'label' => 'Giảm trực tiếp 50.000 đ'];
+            return ['valid' => true, 'code' => $code, 'discount' => 50000.0, 'book_discount' => 50000.0, 'shipping_discount' => 0.0, 'label' => 'Giảm trực tiếp 50.000 đ'];
         }
 
-        return ['valid' => false, 'code' => null, 'discount' => 0.0, 'message' => "Mã giảm giá \"{$code}\" không tồn tại hoặc đã hết hạn!"];
+        return ['valid' => false, 'code' => null, 'discount' => 0.0, 'book_discount' => 0.0, 'shipping_discount' => 0.0, 'message' => "Mã giảm giá \"{$code}\" không tồn tại hoặc đã hết hạn!"];
+    }
+
+    /**
+     * Đảm bảo cột orders.payment_method, shipping_method và shipping_fee luôn sẵn sàng trên CSDL đã import trước đó.
+     */
+    private function ensureOrderSchema(): void {
+        try {
+            $stmt = $this->pdo->query("SHOW COLUMNS FROM orders LIKE 'payment_method'");
+            $col = $stmt ? $stmt->fetch() : null;
+            $type = (string)($col['Type'] ?? '');
+            foreach (['QR', 'VISA', 'MASTERCARD', 'MOMO', 'VNPAY', 'ZALOPAY'] as $m) {
+                if (stripos($type, "'{$m}'") === false) {
+                    $this->pdo->exec(
+                        "ALTER TABLE orders MODIFY COLUMN payment_method ENUM('COD', 'QR', 'BANKING', 'VISA', 'MASTERCARD', 'MOMO', 'VNPAY', 'ZALOPAY') NOT NULL DEFAULT 'COD'"
+                    );
+                    break;
+                }
+            }
+
+            $chkShipMethod = $this->pdo->query("SHOW COLUMNS FROM orders LIKE 'shipping_method'");
+            if (!$chkShipMethod || !$chkShipMethod->fetch()) {
+                $this->pdo->exec(
+                    "ALTER TABLE orders ADD COLUMN shipping_method ENUM('standard', 'express') NOT NULL DEFAULT 'standard' AFTER discount_amount"
+                );
+            }
+
+            $chkShipFee = $this->pdo->query("SHOW COLUMNS FROM orders LIKE 'shipping_fee'");
+            if (!$chkShipFee || !$chkShipFee->fetch()) {
+                $this->pdo->exec(
+                    "ALTER TABLE orders ADD COLUMN shipping_fee DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER shipping_method"
+                );
+            }
+        } catch (Throwable $e) {
+            // Bỏ qua nếu tài khoản DB không có quyền ALTER TABLE.
+        }
     }
 
     /**
@@ -45,6 +224,9 @@ class Order {
         if (empty($cartItems)) {
             return ['ok' => false, 'message' => 'Giỏ hàng trống!'];
         }
+
+        // Cập nhật schema trước beginTransaction() vì DDL sẽ tự commit trong MySQL.
+        $this->ensureOrderSchema();
 
         try {
             $this->pdo->beginTransaction();
@@ -84,30 +266,50 @@ class Order {
                 throw new Exception('Không có sản phẩm hợp lệ trong giỏ hàng!');
             }
 
-            $couponCheck = self::evaluateCoupon((string)($shippingData['coupon_code'] ?? ''), $subtotal);
+            $totalQty = 0;
+            foreach ($verifiedItems as $it) {
+                $totalQty += (int)$it['quantity'];
+            }
+
+            $shippingAddr   = trim($shippingData['shipping_address'] ?? '');
+            $rawShipMethod  = (string)($shippingData['shipping_method'] ?? 'standard');
+            $shippingMethod = in_array($rawShipMethod, self::ALLOWED_SHIPPING_METHODS, true)
+                ? $rawShipMethod
+                : 'standard';
+            $zoneOverride   = !empty($shippingData['shipping_zone']) ? (string)$shippingData['shipping_zone'] : null;
+
+            $shipCalc    = self::calculateShippingFee($subtotal, $totalQty, $shippingAddr, $shippingMethod, $zoneOverride);
+            $shippingFee = (float)$shipCalc['fee'];
+
+            $couponCheck = self::evaluateCoupon((string)($shippingData['coupon_code'] ?? ''), $subtotal, $shippingFee);
             if (!$couponCheck['valid']) {
                 throw new Exception($couponCheck['message']);
             }
-            $discountAmount = (float)$couponCheck['discount'];
-            $totalAmount    = max(0.0, $subtotal - $discountAmount);
+            $bookDiscount   = (float)$couponCheck['book_discount'];
+            $shipDiscount   = (float)$couponCheck['shipping_discount'];
+            $discountAmount = $bookDiscount + $shipDiscount;
+            $totalAmount    = max(0.0, $subtotal - $bookDiscount) + max(0.0, $shippingFee - $shipDiscount);
 
-            $paymentMethod = ($shippingData['payment_method'] ?? 'COD') === 'BANKING' ? 'BANKING' : 'COD';
-            $initialStatus = ($paymentMethod === 'BANKING') ? 'Processing' : 'Pending';
+            $rawMethod = strtoupper(trim((string)($shippingData['payment_method'] ?? 'COD')));
+            $paymentMethod = in_array($rawMethod, self::ALLOWED_PAYMENT_METHODS, true) ? $rawMethod : 'COD';
+            $initialStatus = ($paymentMethod === 'COD') ? 'Pending' : 'Processing';
 
             $stmtOrder = $this->pdo->prepare(
-                'INSERT INTO orders (user_id, receiver_name, receiver_phone, shipping_address, payment_method, transaction_code, note, coupon_code, discount_amount, total_amount, status)
-                 VALUES (:user_id, :receiver_name, :receiver_phone, :shipping_address, :payment_method, :transaction_code, :note, :coupon_code, :discount_amount, :total_amount, :status)'
+                'INSERT INTO orders (user_id, receiver_name, receiver_phone, shipping_address, payment_method, transaction_code, note, coupon_code, discount_amount, shipping_method, shipping_fee, total_amount, status)
+                 VALUES (:user_id, :receiver_name, :receiver_phone, :shipping_address, :payment_method, :transaction_code, :note, :coupon_code, :discount_amount, :shipping_method, :shipping_fee, :total_amount, :status)'
             );
             $stmtOrder->execute([
                 'user_id'          => $userId,
                 'receiver_name'    => trim($shippingData['receiver_name'] ?? ''),
                 'receiver_phone'   => trim($shippingData['receiver_phone'] ?? ''),
-                'shipping_address' => trim($shippingData['shipping_address'] ?? ''),
+                'shipping_address' => $shippingAddr,
                 'payment_method'   => $paymentMethod,
-                'transaction_code' => $paymentMethod === 'BANKING' ? trim($shippingData['transaction_code'] ?? '') : null,
+                'transaction_code' => $paymentMethod !== 'COD' ? trim($shippingData['transaction_code'] ?? '') : null,
                 'note'             => trim($shippingData['note'] ?? '') !== '' ? trim($shippingData['note']) : null,
                 'coupon_code'      => $couponCheck['code'],
                 'discount_amount'  => $discountAmount,
+                'shipping_method'  => $shippingMethod,
+                'shipping_fee'     => $shippingFee,
                 'total_amount'     => $totalAmount,
                 'status'           => $initialStatus,
             ]);
@@ -137,13 +339,17 @@ class Order {
 
             $this->pdo->commit();
             return [
-                'ok'              => true,
-                'order_id'        => $orderId,
-                'subtotal'        => $subtotal,
-                'coupon_code'     => $couponCheck['code'],
-                'discount_amount' => $discountAmount,
-                'total_amount'    => $totalAmount,
-                'status'          => $initialStatus,
+                'ok'                => true,
+                'order_id'          => $orderId,
+                'subtotal'          => $subtotal,
+                'shipping_method'   => $shippingMethod,
+                'shipping_zone'     => $shipCalc['zone_label'],
+                'shipping_fee'      => $shippingFee,
+                'shipping_discount' => $shipDiscount,
+                'coupon_code'       => $couponCheck['code'],
+                'discount_amount'   => $discountAmount,
+                'total_amount'      => $totalAmount,
+                'status'            => $initialStatus,
             ];
         } catch (Exception $e) {
             if ($this->pdo->inTransaction()) {
@@ -557,7 +763,7 @@ class Order {
         $dateSql = $this->buildDateFilter('o.order_date', $fromDate, $toDate, $params);
         $stmt = $this->pdo->prepare(
             "SELECT o.order_id, o.user_id, u.full_name, u.email, o.receiver_name, o.receiver_phone,
-                    o.shipping_address, o.payment_method, o.transaction_code, o.total_amount, o.status, o.order_date
+                    o.shipping_address, o.payment_method, o.transaction_code, o.shipping_method, o.shipping_fee, o.total_amount, o.status, o.order_date
              FROM orders o
              LEFT JOIN users u ON o.user_id = u.user_id
              WHERE 1=1{$dateSql}

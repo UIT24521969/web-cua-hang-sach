@@ -205,6 +205,29 @@ if (!function_exists('wishlist_count')) {
     }
 }
 
+if (!function_exists('payment_method_label')) {
+    function payment_method_label(?string $method): string {
+        $key = strtoupper(trim((string)($method ?? 'COD')));
+        $map = [
+            'COD'        => 'Tiền mặt khi nhận hàng (COD)',
+            'QR'         => 'Quét mã QR (VietQR)',
+            'BANKING'    => 'Chuyển khoản ngân hàng',
+            'VISA'       => 'Thẻ quốc tế Visa',
+            'MASTERCARD' => 'Thẻ quốc tế Mastercard',
+            'MOMO'       => 'Ví điện tử MoMo',
+            'VNPAY'      => 'Ví VNPAY / VNPAY-QR',
+            'ZALOPAY'    => 'Ví ZaloPay',
+        ];
+        return $map[$key] ?? $key;
+    }
+}
+
+if (!function_exists('shipping_method_label')) {
+    function shipping_method_label(?string $method): string {
+        return ($method === 'express') ? 'Giao nhanh (2 giờ / Hỏa tốc)' : 'Giao tiêu chuẩn (2–4 ngày)';
+    }
+}
+
 if (!function_exists('status_label')) {
     function status_label(string $status): string {
         $map = [

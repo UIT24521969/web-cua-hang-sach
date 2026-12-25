@@ -100,6 +100,28 @@ $currentStep = $steps[$status]['step'] ?? 1;
                                 <td class="text-right"><strong><?= format_vnd($it['unit_price'] * $it['quantity']) ?></strong></td>
                             </tr>
                         <?php endforeach; ?>
+                        <?php
+                        $ordSubtotal = 0.0;
+                        foreach ($items as $it) {
+                            $ordSubtotal += (float)$it['unit_price'] * (int)$it['quantity'];
+                        }
+                        $ordShipFee = (float)($order['shipping_fee'] ?? 0);
+                        $ordDiscount = (float)($order['discount_amount'] ?? 0);
+                        ?>
+                        <tr>
+                            <td colspan="3" class="text-right text-muted">Tạm tính:</td>
+                            <td class="text-right"><?= format_vnd($ordSubtotal) ?></td>
+                        </tr>
+                        <tr>
+                            <td colspan="3" class="text-right text-muted">Phí vận chuyển (<?= e(shipping_method_label($order['shipping_method'] ?? 'standard')) ?>):</td>
+                            <td class="text-right"><?= $ordShipFee > 0 ? format_vnd($ordShipFee) : '<span style="color:#16a34a;font-weight:600;">Miễn phí</span>' ?></td>
+                        </tr>
+                        <?php if ($ordDiscount > 0): ?>
+                            <tr>
+                                <td colspan="3" class="text-right" style="color: #16a34a;">Giảm giá<?= !empty($order['coupon_code']) ? ' (' . e($order['coupon_code']) . ')' : '' ?>:</td>
+                                <td class="text-right" style="color: #16a34a;"><strong>-<?= format_vnd($ordDiscount) ?></strong></td>
+                            </tr>
+                        <?php endif; ?>
                         <tr>
                             <td colspan="3" class="text-right"><strong>Tổng thanh toán:</strong></td>
                             <td class="text-right"><strong class="text-danger" style="font-size: 17px;"><?= format_vnd($order['total_amount']) ?></strong></td>

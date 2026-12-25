@@ -32,7 +32,7 @@ $orderDetailsMap = $orderDetailsMap ?? [];
                     <div>
                         <strong style="font-size: 15px;">Mã đơn: #DH<?= $oid ?></strong>
                         <span class="text-muted" style="font-size: 13px; margin-left: 10px;">Ngày đặt: <?= e($ord['order_date']) ?></span>
-                        <span class="text-muted" style="font-size: 13px; margin-left: 10px;">• <?= e($ord['payment_method'] ?? 'COD') ?></span>
+                        <span class="text-muted" style="font-size: 13px; margin-left: 10px;">• <?= e(payment_method_label($ord['payment_method'] ?? 'COD')) ?></span>
                     </div>
                     <span class="badge <?= e(status_badge_class($status)) ?>"><?= e(status_label($status)) ?></span>
                 </div>

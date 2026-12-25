@@ -46,7 +46,7 @@ $discount = (float)($order['discount_amount'] ?? 0);
         </div>
         <div style="background: #f8fafc; padding: 14px; border-radius: 8px;">
             <strong style="display: block; margin-bottom: 4px; color: #0f172a;">Thông tin thanh toán</strong>
-            <div>Phương thức: <strong><?= ($order['payment_method'] ?? 'COD') === 'BANKING' ? 'Chuyển khoản ngân hàng' : 'Tiền mặt khi nhận hàng (COD)' ?></strong></div>
+            <div>Phương thức: <strong><?= e(payment_method_label($order['payment_method'] ?? 'COD')) ?></strong></div>
             <?php if (!empty($order['transaction_code'])): ?>
                 <div>Mã giao dịch: <strong><?= e($order['transaction_code']) ?></strong></div>
             <?php endif; ?>
@@ -88,6 +88,10 @@ $discount = (float)($order['discount_amount'] ?? 0);
         <div style="display: flex; justify-content: space-between; padding: 5px 0;">
             <span class="text-muted">Tạm tính:</span>
             <span><?= format_vnd($subtotal) ?></span>
+        </div>
+        <div style="display: flex; justify-content: space-between; padding: 5px 0;">
+            <span class="text-muted">Phí vận chuyển (<?= e(shipping_method_label($order['shipping_method'] ?? 'standard')) ?>):</span>
+            <span><?= ((float)($order['shipping_fee'] ?? 0) > 0) ? format_vnd($order['shipping_fee']) : '<span style="color:#16a34a;font-weight:600;">Miễn phí</span>' ?></span>
         </div>
         <?php if ($discount > 0): ?>
             <div style="display: flex; justify-content: space-between; padding: 5px 0; color: #16a34a;">
